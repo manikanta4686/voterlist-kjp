@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Team Checklist</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f4f5f7;color:#17202e}
+main{max-width:1000px;margin:auto;padding:16px}h1{font-size:1.3rem;margin:0 0 8px}
+input,select,button{font:inherit;padding:9px 10px;border:1px solid #c5ccd8;border-radius:6px;background:#fff;color:inherit}
+button{cursor:pointer}button:disabled{opacity:.4}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px}
+.m{display:flex;flex-direction:column;align-items:center;line-height:1.25}
+.m b{font-size:1.05rem}.m.on{background:#1b7a3d;border-color:#1b7a3d;color:#fff}
+#msg{color:#a32020;font-weight:600}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Team Checklist</h1>
+<p id="msg" role="status"></p>
+<form id="login" class="row">
+<input id="email" type="email" placeholder="Email" aria-label="Email" required autocomplete="username">
+<input id="pass" type="password" placeholder="Password" aria-label="Password" required autocomplete="current-password">
+<button>Sign in</button>
+</form>
+<section id="app" hidden>
+<div class="row"><span id="who"></span><span id="net"></span><button id="out" type="button">Sign out</button></div>
+<div class="row">
+<input id="find" inputmode="numeric" placeholder="Serial number" aria-label="Serial number">
+<select id="ward" aria-label="Ward"></select>
+<select id="show" aria-label="Show"><option value="">All</option><option value="y">Yes only</option><option value="n">No only</option></select>
+</div>
+<div class="row"><strong id="count"></strong></div>
+<div id="grid"></div>
+<div class="row"><button id="prev" type="button">‹ Previous</button><span id="pg"></span><button id="next" type="button">Next ›</button></div>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// STEP: paste your Project URL and publishable (anon) key. Never use the secret or service_role key.
+const SUPABASE_URL="https://dxkwcjtlyhhkzjcpcrwu.supabase.co";
+const SUPABASE_KEY="sb_publishable_FHo22PLEzRT2q48pqxzFdg_9_DV0gH-";
+const TOTAL=4986,PER=200,$=id=>document.getElementById(id);
+let marks={},members={},page=0,db,me;
+for(let w=0;w<=14;w++){const o=document.createElement('option');o.value=w||'';o.textContent=w?'Ward '+w:'All wards';$('ward').append(o)}
+function range(){const w=+$('ward').value;return w?[(w-1)*356+1,w===14?TOTAL:w*356]:[1,TOTAL]}
+function draw(){
+const f=$('find').value.trim(),s=$('show').value,[a,b]=range(),list=[];
+for(let n=f?1:a;n<=(f?TOTAL:b);n++){const y=!!(marks[n]&&marks[n].yes);if(f?String(n)===f:(!s||(s==='y')===y))list.push(n)}
+const pages=Math.max(1,Math.ceil(list.length/PER));page=Math.min(page,pages-1);
+$('grid').textContent='';
+for(const n of list.slice(page*PER,(page+1)*PER)){
+const m=marks[n],y=!!(m&&m.yes),btn=document.createElement('button');btn.type='button';btn.className='m'+(y?' on':'');
+btn.setAttribute('aria-pressed',y);
+const num=document.createElement('b'),st=document.createElement('span');num.textContent=n;st.textContent=y?'✔ Yes':'No';btn.append(num,st);
+if(m)btn.title='Changed by '+(members[m.uid]||'a collaborator')+(m.at?' on '+new Date(m.at).toLocaleString():'');
+btn.onclick=()=>save(n,!y,btn);
+$('grid').append(btn)}
+$('count').textContent='Total Yes: '+Object.values(marks).filter(m=>m.yes).length+' of '+TOTAL;
+$('pg').textContent='Page '+(page+1)+' of '+pages;$('prev').disabled=!page;$('next').disabled=page>=pages-1}
+for(const id of ['find','ward','show'])$(id).addEventListener('input',()=>{page=0;draw()});
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+const row=r=>{const at=Date.parse(r.updated_at),old=marks[r.serial];if(!old||!(old.at>at))marks[r.serial]={yes:r.yes,uid:r.updated_by,at}};
+async function save(n,yes,btn){btn.disabled=true;
+const{data,error}=await db.from('marks').upsert({serial:n,yes}).select().single();
+if(error)$('msg').textContent='Serial '+n+' was not saved. Check your connection and refresh.';else{$('msg').textContent='';row(data)}draw()}
+async function load(){const user=me;
+const m=await db.from('members').select('user_id,name');if(user!==me)return;
+if(m.error){$('msg').textContent='Could not load data. Check the setup and your connection, then refresh.';return}
+members=Object.fromEntries(m.data.map(x=>[x.user_id,x.name]));
+if(!members[me]){$('msg').textContent='This account is not on the collaborator list.';await db.auth.signOut({scope:'local'});return}
+// Supabase returns at most 1000 rows per request
+for(let from=0;;from+=1000){const{data,error}=await db.from('marks').select('*').order('serial').range(from,from+999);
+if(user!==me)return;if(error){$('msg').textContent='Could not load statuses. Refresh to try again.';return}
+data.forEach(row);if(data.length<1000)break}
+$('msg').textContent='';$('app').hidden=false;$('who').textContent='Signed in: '+members[me];draw()}
+let channel;
+function start(user){
+const id=user?user.id:null;if(id===me)return;me=id;marks={};members={};$('app').hidden=true;$('login').hidden=!!id;
+if(channel){db.removeChannel(channel);channel=null}if(!id)return;
+channel=db.channel('marks').on('postgres_changes',{event:'*',schema:'public',table:'marks'},p=>{if(p.new&&p.new.serial){row(p.new);draw()}})
+.subscribe(s=>{const ok=s==='SUBSCRIBED';$('net').textContent=ok?'🟢 Live':'🔴 Not live: refresh to see the latest';if(ok)load()});
+load()}
+if(SUPABASE_URL.startsWith('PASTE')||SUPABASE_KEY.startsWith('PASTE')){$('msg').textContent='Setup needed: add your Supabase URL and key to this file.';$('login').hidden=true}
+else if(!window.supabase){$('msg').textContent='Could not load Supabase. Check your internet connection and refresh.';$('login').hidden=true}
+else{
+db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);me=null;
+$('login').onsubmit=async e=>{e.preventDefault();$('msg').textContent='';const{error}=await db.auth.signInWithPassword({email:$('email').value,password:$('pass').value});if(error)$('msg').textContent='Sign in failed. Check the email and password.';else $('pass').value=''};
+$('out').onclick=()=>db.auth.signOut({scope:'local'});
+// setTimeout avoids calling Supabase from inside its own auth callback
+db.auth.onAuthStateChange((e,s)=>setTimeout(()=>start(s&&s.user),0))}
+</script>
+</body>
+</html>
